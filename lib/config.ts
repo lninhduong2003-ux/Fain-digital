@@ -49,6 +49,17 @@ export const BOOKING: { brand: BrandKey; sheetId: string; tab: string; adsBrand:
   { brand: 'APLB', sheetId: BOOKING_SHEET, tab: env('BOOKING_TAB_APLB', 'APLB'), adsBrand: 'APLB' },
 ];
 
+/**
+ * gid của từng tab (số sau "gid=" trên link). Dùng khi đọc sheet qua link công khai (không cần khoá).
+ * Thêm tab mới thì bổ sung vào đây.
+ */
+export const SHEET_GIDS: Record<string, Record<string, string>> = {
+  '1XQTf8EH3kxzS4bggoJ13WfZ3I5uQy5Y4Dggca--Cids': { 'Shopee raw': '0', 'Shp Cpas': '2083829133', 'TT Raw': '1704288756', 'TT Live': '1726554615', 'SKU': '1529162570' },
+  '1BHYtyXMGag9qFz5Bq4LLetwe8Mtbr8Z5t_Is2wcCKE0': { 'Shopee raw': '0', 'Shp Cpas': '2083829133', 'Cpas global': '2009114710', 'TT Raw': '1704288756', 'TT Live': '1726554615', 'SKU': '1529162570', 'Global': '1650339157' },
+  '13Hw1eeTLX2nLAN7529VYrHb3MWa2M27pfjPDgcCVySI': { 'Tài khoản': '0', 'Kế hoạch': '1', 'Giao dịch': '2', 'Số liệu': '3', 'Chi theo tháng': '4', 'Cài đặt': '5' },
+  '1iH8Lofe1bvvaiIIXhd_Ey9O4O9B9avz1XcVuEysXqM4': { 'APLB': '0', 'Forencos': '1247154701' },
+};
+
 export const BRANDS: BrandKey[] = ['Forencos', 'APLB', 'TinTin Live'];
 
 /** Ngưỡng chi phí ads lũy kế để coi video booking là "Đã chạy" */
