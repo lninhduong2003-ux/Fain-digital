@@ -1,6 +1,6 @@
 // Kết nối Google Sheets bằng Service Account (không cần thư viện ngoài).
 import crypto from 'crypto';
-import { CACHE_SECONDS as CACHE } from './config';
+import { CACHE_SECONDS as CACHE, SHEET_GIDS } from './config';
 import { cached, toISO } from './util';
 
 interface SA { client_email: string; private_key: string }
@@ -48,15 +48,19 @@ export function credentialInfo() {
   const info: Record<string, unknown> = { hasJsonVar: !!raw.trim(), jsonLength: raw.length, startsWithBrace: raw.trim().startsWith('{') };
   try {
     const sa = getSA();
-    if (!sa) return { ...info, ok: false, reason: 'Chưa có biến GOOGLE_SERVICE_ACCOUNT_JSON' };
+    if (!sa) return { ...info, ok: true, mode: 'public-link', note: 'Đọc sheet qua link công khai (Bất kỳ ai có link đều xem được)' };
     const k = sa.private_key;
     info.clientEmail = sa.client_email;
     info.keyHasBegin = k.includes('-----BEGIN');
     info.keyHasEnd = k.includes('-----END');
     info.keyLines = k.split('\n').length;
     try { crypto.createPrivateKey(k); info.keyValid = true; } catch (e) { info.keyValid = false; info.keyError = (e as Error).message; }
-    return { ...info, ok: !!info.keyValid && !!sa.client_email };
+    return { ...info, ok: !!info.keyValid && !!sa.client_email, mode: info.keyValid ? 'service-account' : 'public-link' };
   } catch (e) { return { ...info, ok: false, reason: (e as Error).message }; }
+}
+
+function keyUsable(k: string): boolean {
+  try { crypto.createPrivateKey(k); return true; } catch { return false; }
 }
 
 export function hasCredentials(): boolean {
@@ -69,8 +73,9 @@ const b64url = (b: Buffer | string) =>
 let tokenCache: { token: string; exp: number } | null = null;
 
 async function getToken(): Promise<string | null> {
-  const sa = getSA();
-  if (!sa) return null;
+  let sa: SA | null = null;
+  try { sa = getSA(); } catch { return null; }
+  if (!sa || !keyUsable(sa.private_key)) return null; // khoá thiếu/sai → đọc qua link công khai
   if (tokenCache && tokenCache.exp > Date.now() + 60000) return tokenCache.token;
   const now = Math.floor(Date.now() / 1000);
   const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
@@ -112,6 +117,7 @@ export async function batchGet(spreadsheetId: string, ranges: string[], formatte
       : { valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'SERIAL_NUMBER' });
     ranges.forEach(r => qs.append('ranges', r));
     const headers = await authHeaders();
+    if (!headers.Authorization) return Promise.all(ranges.map(r => publicRange(spreadsheetId, r)));
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${qs}`;
     const res = await fetch(url, { headers, cache: 'no-store' });
     if (!res.ok) {
@@ -153,4 +159,36 @@ export async function gviz(spreadsheetId: string, sheet: string, query: string):
       }),
     );
   });
+}
+
+// ---------- Đọc qua link công khai (không cần khoá) ----------
+export function parseCSV(t: string): string[][] {
+  const rows: string[][] = []; let row: string[] = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; }
+    else if (c !== '\r') f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+
+/** Đọc 1 vùng dạng 'Tên tab'!A2:J bằng link xuất CSV của Google Sheets */
+async function publicRange(spreadsheetId: string, range: string): Promise<unknown[][]> {
+  const m = /^'?(.+?)'?!([A-Z]+)(\d+)/.exec(range);
+  const sheet = m ? m[1] : range;
+  const startRow = m ? +m[3] : 1;
+  const gid = SHEET_GIDS[spreadsheetId]?.[sheet];
+  const url = gid !== undefined
+    ? `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv&gid=${gid}`
+    : `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv&headers=0&sheet=${encodeURIComponent(sheet)}`;
+  const res = await fetch(url, { cache: 'no-store', redirect: 'follow' });
+  const text = await res.text();
+  if (!res.ok || /^\s*<(!DOCTYPE|html)/i.test(text)) {
+    throw new Error(`Không đọc được tab "${sheet}". Hãy bật Chia sẻ → "Bất kỳ ai có đường liên kết" → Người xem cho sheet này. (${res.status})`);
+  }
+  return parseCSV(text).slice(startRow - 1);
 }
