@@ -5,20 +5,58 @@ import { cached, toISO } from './util';
 
 interface SA { client_email: string; private_key: string }
 
+/** Chuẩn hoá private key: xử lý \n bị escape, ngoặc kép thừa, \r, PEM bị dồn 1 dòng */
+export function normalizeKey(k: string): string {
+  let key = String(k || '').trim();
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) key = key.slice(1, -1);
+  key = key.replace(/\\\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r/g, '');
+  const m = /-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/.exec(key);
+  if (m) {
+    const body = m[2].replace(/[^A-Za-z0-9+/=]/g, '');
+    const lines = body.match(/.{1,64}/g) || [];
+    key = `-----BEGIN ${m[1]}-----\n${lines.join('\n')}\n-----END ${m[1]}-----\n`;
+  }
+  return key;
+}
+
+function parseJsonLoose(raw: string): Record<string, unknown> {
+  let t = raw.trim().replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  if (!t.startsWith('{')) {
+    // có thể là base64
+    try { const dec = Buffer.from(t, 'base64').toString('utf8'); if (dec.trim().startsWith('{')) t = dec.trim(); } catch { /* bỏ qua */ }
+  }
+  try { return JSON.parse(t); } catch { /* thử lại khi xuống dòng thật nằm trong chuỗi */ }
+  return JSON.parse(t.replace(/\r?\n/g, '\\n'));
+}
+
 function getSA(): SA | null {
   const json = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
   if (json && json.trim()) {
-    try {
-      const o = JSON.parse(json);
-      return { client_email: o.client_email, private_key: String(o.private_key).replace(/\\n/g, '\n') };
-    } catch {
-      throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON không phải JSON hợp lệ');
-    }
+    let o: Record<string, unknown>;
+    try { o = parseJsonLoose(json); } catch { throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON không phải JSON hợp lệ'); }
+    return { client_email: String(o.client_email || ''), private_key: normalizeKey(String(o.private_key || '')) };
   }
   const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
   const key = process.env.GOOGLE_PRIVATE_KEY;
-  if (email && key) return { client_email: email, private_key: key.replace(/\\n/g, '\n') };
+  if (email && key) return { client_email: email, private_key: normalizeKey(key) };
   return null;
+}
+
+/** Thông tin chẩn đoán cấu hình (không lộ khoá) */
+export function credentialInfo() {
+  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '';
+  const info: Record<string, unknown> = { hasJsonVar: !!raw.trim(), jsonLength: raw.length, startsWithBrace: raw.trim().startsWith('{') };
+  try {
+    const sa = getSA();
+    if (!sa) return { ...info, ok: false, reason: 'Chưa có biến GOOGLE_SERVICE_ACCOUNT_JSON' };
+    const k = sa.private_key;
+    info.clientEmail = sa.client_email;
+    info.keyHasBegin = k.includes('-----BEGIN');
+    info.keyHasEnd = k.includes('-----END');
+    info.keyLines = k.split('\n').length;
+    try { crypto.createPrivateKey(k); info.keyValid = true; } catch (e) { info.keyValid = false; info.keyError = (e as Error).message; }
+    return { ...info, ok: !!info.keyValid && !!sa.client_email };
+  } catch (e) { return { ...info, ok: false, reason: (e as Error).message }; }
 }
 
 export function hasCredentials(): boolean {
