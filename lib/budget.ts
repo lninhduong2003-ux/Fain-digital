@@ -48,6 +48,16 @@ export function computeBudget(raw: BudgetRaw, brands: string[], from: string, to
   const fillDays = setting('Gợi ý nạp đủ', 3);
 
   const statsById = new Map(raw.stats.map(r => [idKey(r[0]), r]));
+  // Bỏ giao dịch trùng: đồng bộ Shopee ghi cùng 1 giao dịch nhiều lần (mã khác số thứ tự, cùng mốc thời gian sau dấu "_").
+  const seenTx = new Set<string>();
+  const txns = raw.txns.filter(t => {
+    const code = str(t[9]);
+    if (!code) return true;
+    const stamp = code.includes('_') ? code.slice(code.lastIndexOf('_') + 1) : code;
+    const k = [idKey(t[3]), str(t[4]).toLowerCase(), num(t[5]), stamp].join('|');
+    if (seenTx.has(k)) return false;
+    seenTx.add(k); return true;
+  });
   const rows: BudgetRow[] = [];
 
   for (const a of raw.accounts) {
@@ -63,7 +73,7 @@ export function computeBudget(raw: BudgetRaw, brands: string[], from: string, to
       .filter(m => idKey(m[1]) === id && months.includes(monthKey(m[0]) || ''))
       .reduce((s, m) => s + num(m[3]), 0) * (1 + vat);
     let deposited = 0, refund = 0;
-    for (const t of raw.txns) {
+    for (const t of txns) {
       const mk = monthKey(t[0]) || monthKey(t[10]);
       if (!mk || !months.includes(mk)) continue;
       const tid = idKey(t[3]);
