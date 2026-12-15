@@ -170,7 +170,7 @@ export function useApi<T>(url: string | null) {
   useEffect(() => {
     if (!url) return;
     let alive = true;
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setData(null);
     const key = typeof window !== 'undefined' ? localStorage.getItem('fa-key') || '' : '';
     fetch(url, { headers: key ? { 'x-dashboard-key': key } : {} })
       .then(async r => {
